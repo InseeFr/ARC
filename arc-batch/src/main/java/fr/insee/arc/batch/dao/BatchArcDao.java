@@ -11,6 +11,7 @@ import fr.insee.arc.core.dataobjects.ColumnEnum;
 import fr.insee.arc.core.dataobjects.ViewEnum;
 import fr.insee.arc.core.model.BatchEtat;
 import fr.insee.arc.core.model.TraitementEtat;
+import fr.insee.arc.core.model.TraitementOperationFichier;
 import fr.insee.arc.core.model.TraitementPhase;
 import fr.insee.arc.core.model.TraitementPhase.ConditionExecution;
 import fr.insee.arc.core.service.global.bo.ArcDateFormat;
@@ -198,6 +199,40 @@ public class BatchArcDao {
 		query.build(")", ViewEnum.ALIAS_A);
 
 		return UtilitaireDao.get(ArcDatabase.COORDINATOR.getIndex()).getInt(batchConnection, query);
+	}
+
+	/**
+	 * Check the pilotage before resetting the files from the previous volatile run.
+	 * SELECT 1
+	 * FROM arc_prod.pilotage_fichier
+	 * WHERE
+	 *     (etape = 1 AND etat_traitement IS DISTINCT FROM ARRAY['ENCOURS']::text[])
+	 *
+	 *     OR etape = 3
+	 *
+	 *     OR (etape = 2 AND client IS NULL AND etat_traitement = ARRAY['OK']::text[])
+	 *.0
+	 *     OR to_delete IN ('1', 'R', 'RA')
+	 * LIMIT 1;
+	 */
+	public boolean hasPendingWorkForVolatileBatch(String envExecution) throws ArcException {
+		ArcPreparedStatementBuilder query = new ArcPreparedStatementBuilder();
+		query.build(SQL.SELECT, "1", SQL.FROM, ViewEnum.PILOTAGE_FICHIER.getFullName(envExecution), SQL.WHERE);
+		// Poursuite de la chaîne : les lignes à l'étape 1 restent éligibles, hors ENCOURS supprimés à la reprise.
+		query.build("((", ConditionExecution.PHASE_PRECEDENTE_TERMINE_PIPELINE_NON_TERMINE.getSqlFilter(),
+				SQL.AND, ColumnEnum.ETAT_TRAITEMENT, " IS DISTINCT FROM ",
+				query.quoteText(TraitementEtat.ENCOURS.getSqlArrayExpression()), "::text[])");
+		// Reprise après interruption : la préparation remet les lignes de l'étape 3 à l'étape 1.
+		// pour fr.insee.arc.batch.dao.BatchArcDao#execQueryResetPendingFilesInPilotageTableVolatile(java.lang.String)
+		query.build(SQL.OR, ColumnEnum.ETAPE, "= 3)");
+		// Résultats terminés sans export : la reprise volatile les rejoue même si l'export est désactivé.
+		query.build(SQL.OR, "(", ConditionExecution.PIPELINE_TERMINE_DONNEES_NON_EXPORTEES.getSqlFilter(), ")");
+		// Rejeu ou suppression demandés par un utilisateur : la réception traite ces marquages.
+		query.build(SQL.OR, ColumnEnum.TO_DELETE, SQL.IN,
+				query.tupleOfValues(TraitementOperationFichier.D.getDbValue(),
+						TraitementOperationFichier.R.getDbValue(), TraitementOperationFichier.RA.getDbValue()));
+		query.build(SQL.LIMIT, "1");
+		return UtilitaireDao.get(ArcDatabase.COORDINATOR.getIndex()).hasResults(batchConnection, query);
 	}
 
 	/**
