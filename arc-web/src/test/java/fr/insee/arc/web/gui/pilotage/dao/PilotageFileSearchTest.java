@@ -82,12 +82,13 @@ class PilotageFileSearchTest {
 	}
 
 	@Test
-	void searchesEveryPhaseAndStatusAcrossDatesAndOriginalArchives() throws Exception {
+	void searchesEveryPhaseAndStatusAcrossDatesAndDisplayedArchives() throws Exception {
 		for (TraitementPhase phase : TraitementPhase.getListPhaseReportedInBas()) {
 			insert(phase, phase + "_FIP6_a.xml", "first", "original.zip", "2026-01-01", "{OK}");
-			insert(phase, phase + "_fip6_b.xml", "second", "FIP6.zip", "2026-10-27", "{OK}");
-			insert(phase, phase + "_other.xml", "renamed", "FIP6-original.zip", "2026-10-27", "{OK}");
-			insert(phase, phase + "_error.xml", "ko", "FIP6.zip", "2026-10-27", "{KO}");
+			insert(phase, phase + "_fip6_b.xml", "FIP6.zip", null, "2026-10-27", "{OK}");
+			insert(phase, phase + "_other.xml", "FIP6-renamed.zip", "original.zip", "2026-10-27", "{OK}");
+			insert(phase, phase + "_error.xml", "FIP6.zip", null, "2026-10-27", "{KO}");
+			insert(phase, phase + "_outside.xml", "unrelated.zip", "FIP6.zip", "2026-10-27", "{OK}");
 			insert(phase, phase + "_FIP6_mixed.xml", "mixed", "original.zip", "2026-10-27", "{OK,KO}");
 		}
 		for (TraitementPhase phase : TraitementPhase.getListPhaseReportedInBas()) {
@@ -144,12 +145,13 @@ class PilotageFileSearchTest {
 	@Test
 	void archiveSearchDownloadsAllMatchesAndRestrictsCheckedFiles() throws Exception {
 		for (int i = 0; i < 120; i++) {
-			insert(TraitementPhase.MAPPING, "item_" + i + ".xml", "container_" + i,
-					"SEARCH_" + i + ".zip", "2026-01-01", "{OK}");
+			insert(TraitementPhase.MAPPING, "item_" + i + ".xml", "SEARCH_" + i + ".zip",
+					null, "2026-01-01", "{OK}");
 		}
 		insert(TraitementPhase.MAPPING, "outside.xml", "outside", "unrelated.zip", "2026-01-01", "{OK}");
 		search("MAPPING", "SEARCH_%");
 		assertEquals(100, rows(files.getMainQuery()).get("id_source").size());
+		assertEquals(120, dao.countFilesForAction(files, "toRestoreArchiveBAS"));
 		try (var statement = connection.createStatement()) {
 			statement.execute("CREATE TEMP TABLE mapping_complete_ok AS SELECT id_source FROM file_search_test.pilotage_fichier");
 		}
@@ -191,8 +193,8 @@ class PilotageFileSearchTest {
 
 	@Test
 	void matchesFullNamesWithCaseAndAcceptsExplicitWildcardsAndApostrophes() throws Exception {
-		insert(TraitementPhase.MAPPING, "FIP6_a.xml", "a", "archive.zip", "2026-01-01", "{OK}");
-		insert(TraitementPhase.MAPPING, "l'archive_FIP7.xml", "b", "archive.zip", "2026-02-01", "{OK}");
+		insert(TraitementPhase.MAPPING, "FIP6_a.xml", "archive.zip", null, "2026-01-01", "{OK}");
+		insert(TraitementPhase.MAPPING, "l'archive_FIP7.xml", "archive.zip", null, "2026-02-01", "{OK}");
 		search("MAPPING", "fip6%.xml");
 		assertEquals(0, files.getContent().size());
 		search("MAPPING", "FIP6");

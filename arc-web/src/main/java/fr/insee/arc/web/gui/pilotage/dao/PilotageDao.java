@@ -232,7 +232,7 @@ public class PilotageDao extends VObjectHelperDao {
 		query.append(" SELECT * FROM " + table + " a");
 		query.append(" WHERE a.phase_traitement = ").appendText(phase);
 		query.append(" AND a.etat_traitement && ").appendText(etatSql).append("::text[]");
-		query.append(" AND a.o_container LIKE ").appendText(pattern);
+		query.append(" AND a.container LIKE ").appendText(pattern);
 		if (limite) {
 			query.append(" LIMIT 100");
 		}
