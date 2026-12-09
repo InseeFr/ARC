@@ -5,6 +5,9 @@
 - enable tar compression for bigger files
 - select in processing pipeline a number of file at least equals to number of executor
 
+## en beta
+- spring-security CVE fix
+
 ## version-94.2.118
 - add the legal accessibility information page
 
