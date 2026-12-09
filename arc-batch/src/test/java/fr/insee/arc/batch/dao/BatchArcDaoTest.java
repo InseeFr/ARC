@@ -3,6 +3,7 @@ package fr.insee.arc.batch.dao;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertFalse;
+import static org.junit.jupiter.api.Assertions.assertThrows;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 
 import java.sql.SQLException;
@@ -23,6 +24,7 @@ public class BatchArcDaoTest extends InitializeQueryTest {
 
 	private String sandbox = "arc_bas1";
 	private String tablePilotageBatch=ViewEnum.PILOTAGE_BATCH.getFullName(sandbox);
+	private String tablePilotageFichier = ViewEnum.PILOTAGE_FICHIER.getFullName(sandbox);
 	
 	@BeforeEach
 	public void initDatabaseBeforeTest() throws SQLException, ArcException {
@@ -104,6 +106,34 @@ public class BatchArcDaoTest extends InitializeQueryTest {
 		// test if batch if on
 		assertTrue(dao.execQueryIsProductionOn(sandbox,true));
 		
+	}
+
+	@Test
+	void detectsPendingWorkBeforeVolatileReset() throws ArcException {
+		u.executeRequest(c, "CREATE TABLE " + tablePilotageFichier
+				+ " (etape int, etat_traitement text[], client text[], to_delete text)");
+		BatchArcDao dao = new BatchArcDao(c);
+
+		assertFalse(dao.hasPendingWorkForVolatileBatch(sandbox));
+		u.executeRequest(c, "INSERT INTO " + tablePilotageFichier
+				+ " VALUES (2, '{KO}', NULL, NULL), (2, '{OK}', '{EXPORT}', NULL), (1, '{ENCOURS}', NULL, NULL)");
+		assertFalse(dao.hasPendingWorkForVolatileBatch(sandbox));
+
+		assertPendingRow(dao, "(1, '{OK}', NULL, NULL)");
+		assertPendingRow(dao, "(3, '{OK}', NULL, NULL)");
+		assertPendingRow(dao, "(2, '{OK}', NULL, NULL)");
+		assertPendingRow(dao, "(2, '{KO}', NULL, 'R')");
+		assertPendingRow(dao, "(2, '{KO}', NULL, 'RA')");
+		assertPendingRow(dao, "(2, '{KO}', NULL, '1')");
+
+		u.executeRequest(c, "DROP TABLE " + tablePilotageFichier);
+		assertThrows(ArcException.class, () -> dao.hasPendingWorkForVolatileBatch(sandbox));
+	}
+
+	private void assertPendingRow(BatchArcDao dao, String row) throws ArcException {
+		u.executeRequest(c, "TRUNCATE " + tablePilotageFichier);
+		u.executeRequest(c, "INSERT INTO " + tablePilotageFichier + " VALUES " + row);
+		assertTrue(dao.hasPendingWorkForVolatileBatch(sandbox), row);
 	}
 
 }

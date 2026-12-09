@@ -4,8 +4,13 @@ import java.io.File;
 import java.io.IOException;
 import java.net.InetAddress;
 import java.net.UnknownHostException;
+import java.nio.file.DirectoryIteratorException;
+import java.nio.file.DirectoryStream;
 import java.nio.file.Files;
+import java.nio.file.NoSuchFileException;
+import java.nio.file.Path;
 import java.nio.file.Paths;
+import java.nio.file.attribute.BasicFileAttributes;
 import java.sql.Connection;
 import java.util.ArrayList;
 import java.util.HashMap;
@@ -23,6 +28,7 @@ import fr.insee.arc.core.model.BatchMode;
 import fr.insee.arc.core.model.TraitementEtat;
 import fr.insee.arc.core.model.TraitementPhase;
 import fr.insee.arc.core.service.global.bo.Sandbox;
+import fr.insee.arc.core.service.global.dao.DataStorage;
 import fr.insee.arc.core.service.global.dao.DatabaseMaintenance;
 import fr.insee.arc.core.service.global.util.Patch;
 import fr.insee.arc.core.service.kubernetes.ApiManageExecutorDatabase;
@@ -39,6 +45,7 @@ import fr.insee.arc.utils.database.ArcDatabase;
 import fr.insee.arc.utils.exception.ArcException;
 import fr.insee.arc.utils.exception.ArcExceptionMessage;
 import fr.insee.arc.utils.files.FileUtilsArc;
+import fr.insee.arc.utils.minio.S3Template;
 import fr.insee.arc.utils.ressourceUtils.PropertiesHandler;
 import fr.insee.arc.utils.security.SecurityDao;
 import fr.insee.arc.utils.utils.FormatSQL;
@@ -155,6 +162,10 @@ class BatchARC implements IReturnCode {
 			// set batch parameters
 			executeIfProductionActive(this::batchParametersGet);
 
+			if (finishIfNoWorkVolatileBatch()) {
+				return;
+			}
+
 			// prepare batch
 			executeIfProductionActive(this::batchEnvironmentPrepare);
 
@@ -185,6 +196,69 @@ class BatchARC implements IReturnCode {
 		}
 
 
+	}
+
+	boolean finishIfNoWorkVolatileBatch() throws ArcException {
+		if (volatileOn && isProductionOn() && !hasWorkForVolatileBatch(ArcS3.INPUT_BUCKET)) {
+			executeIfProductionActive(this::finishIdleVolatileBatch);
+			return true;
+		}
+		return false;
+	}
+
+	boolean hasWorkForVolatileBatch(S3Template inputBucket) throws ArcException {
+		// Pilotage : poursuite ou reprise, résultats sans export, rejeu ou suppression.
+		// Une initialisation arrivée à échéance suffit aussi, même sans dépôt.
+		if (dao.hasPendingWorkForVolatileBatch(envExecution) || dao.isInitializationMustTrigger(envExecution)) {
+			return true;
+		}
+
+		for (String entrepot : DataStorage.execQuerySelectEntrepots(dao.getBatchConnection())) {
+			Path directory = Paths.get(DirectoryPath.directoryReceptionEntrepot(repertoire, envExecution, entrepot));
+			String s3Directory = DirectoryPath.s3ReceptionEntrepot(envExecution, entrepot);
+			// Réception : un dépôt local ou S3 dans un entrepôt déclaré suffit.
+			if (hasLocalInput(directory) || !inputBucket.listObjectsInDirectory(s3Directory).isEmpty()) {
+				return true;
+			}
+		}
+		return false;
+	}
+
+	private static boolean hasLocalInput(Path directory) throws ArcException {
+		try (DirectoryStream<Path> entries = Files.newDirectoryStream(directory)) {
+			for (Path entry : entries) {
+				try {
+					if (Files.readAttributes(entry, BasicFileAttributes.class).isRegularFile()) {
+						return true;
+					}
+				} catch (NoSuchFileException ignored) {
+					// On continue la boucle si un fichier disparait
+				}
+			}
+			return false;
+		} catch (IOException | DirectoryIteratorException e) {
+			throw new ArcException(e, ArcExceptionMessage.FILE_READ_FAILED, directory.toString());
+		}
+	}
+
+	private void finishIdleVolatileBatch() throws ArcException {
+		message("Aucun traitement en attente. Les exécuteurs volatils ne seront pas démarrés.");
+
+		// Cas batch précédent interrompu :
+		deleteExecutorResources();
+
+		dao.execQueryResetPendingFilesInPilotageTable(envExecution);
+		UtilitaireDao.get(ArcDatabase.COORDINATOR.getIndex())
+				.maintenancePgCatalog(dao.getBatchConnection(), FormatSQL.VACUUM_OPTION_FULL);
+		DatabaseMaintenance.maintenancePilotage(dao.getBatchConnection(), envExecution, FormatSQL.VACUUM_OPTION_NONE);
+		effacerRepertoireChargement(repertoire, envExecution);
+		savePendingOrKOArchivesToS3();
+
+		if (!ArcS3.INPUT_BUCKET.isS3Off()) {
+			for (String entrepot : DataStorage.execQuerySelectEntrepots(dao.getBatchConnection())) {
+				ArcS3.INPUT_BUCKET.createDirectory(DirectoryPath.s3ReceptionEntrepot(envExecution, entrepot));
+			}
+		}
 	}
 
 	/**
@@ -440,8 +514,12 @@ class BatchARC implements IReturnCode {
 	 * @throws ArcException
 	 */
 	private void executorsDatabaseDrop() throws ArcException {
-		message(ApiManageExecutorDatabase.delete().toString());
+		deleteExecutorResources();
 		Sleep.sleep(SLEEP_AFTER_DATABASE_NOD_DELETE_IN_MS);
+	}
+
+	void deleteExecutorResources() throws ArcException {
+		message(ApiManageExecutorDatabase.delete().toString());
 	}
 	
 	/**
@@ -695,11 +773,7 @@ class BatchARC implements IReturnCode {
 			copyPendingFilesOfLastBatchFromArchiveDirectoryToOKDirectory(envExecution, repertoire, aBouger);
 		}
 		
-		// si le s3 est actif, on sauvegarde les archives pending ou KO vers le s3
-		List<String> aBougerToS3 = ArcS3.INPUT_BUCKET.isS3Off() ? new ArrayList<>():dao.execQuerySelectArchivePendingOrKO(envExecution);
-		if (!aBougerToS3.isEmpty()) {
-			savePendingOrKOArchivesToS3(aBougerToS3);
-		}
+		savePendingOrKOArchivesToS3();
 		
 		message("Fin des déplacements de fichiers");
 
@@ -738,13 +812,13 @@ class BatchARC implements IReturnCode {
 
 	/**
 	 * Copy files to s3 KO directory if archive was KO or pending from previous batch
-	 * @param envExecution2
-	 * @param repertoire2
-	 * @param aBougerToS3
 	 * @throws ArcException
 	 */
-	private void savePendingOrKOArchivesToS3(List<String> aBougerToS3) throws ArcException {
-		for (String container : aBougerToS3) {
+	private void savePendingOrKOArchivesToS3() throws ArcException {
+		if (ArcS3.INPUT_BUCKET.isS3Off()) {
+			return;
+		}
+		for (String container : dao.execQuerySelectArchivePendingOrKO(envExecution)) {
 			String entrepotContainer = ManipString.substringBeforeFirst(container, "_");
 			String originalContainer = ManipString.substringAfterFirst(container, "_");
 
