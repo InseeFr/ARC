@@ -112,22 +112,39 @@ public class BatchArcDaoTest extends InitializeQueryTest {
 	void detectsPendingWorkBeforeVolatileReset() throws ArcException {
 		u.executeRequest(c, "CREATE TABLE " + tablePilotageFichier
 				+ " (etape int, etat_traitement text[], client text[], to_delete text)");
+
 		BatchArcDao dao = new BatchArcDao(c);
 
-		assertFalse(dao.hasPendingWorkForVolatileBatch(sandbox));
-		u.executeRequest(c, "INSERT INTO " + tablePilotageFichier
-				+ " VALUES (2, '{KO}', NULL, NULL), (2, '{OK}', '{EXPORT}', NULL), (1, '{ENCOURS}', NULL, NULL)");
+		// Aucun fichier en pilotage
 		assertFalse(dao.hasPendingWorkForVolatileBatch(sandbox));
 
+		// Fichiers ne nécessitant aucun traitement
+		u.executeRequest(c, "INSERT INTO " + tablePilotageFichier
+				+ " VALUES (2, '{KO}', NULL, NULL),"
+				+ " (2, '{OK}', '{EXPORT}', NULL),"
+				+ " (3, '{OK}', NULL, NULL)");
+
+		assertFalse(dao.hasPendingWorkForVolatileBatch(sandbox));
+
+		// Fichiers à l'étape 1, quel que soit leur état
 		assertPendingRow(dao, "(1, '{OK}', NULL, NULL)");
-		assertPendingRow(dao, "(3, '{OK}', NULL, NULL)");
+		assertPendingRow(dao, "(1, '{ENCOURS}', NULL, NULL)");
+		assertPendingRow(dao, "(1, '{KO}', NULL, NULL)");
+
+		// Données non exportées
 		assertPendingRow(dao, "(2, '{OK}', NULL, NULL)");
+
+		// Opérations demandées
 		assertPendingRow(dao, "(2, '{KO}', NULL, 'R')");
 		assertPendingRow(dao, "(2, '{KO}', NULL, 'RA')");
 		assertPendingRow(dao, "(2, '{KO}', NULL, '1')");
+		assertPendingRow(dao, "(2, '{KO}', NULL, 'X')");
 
+		// Erreur SQL
 		u.executeRequest(c, "DROP TABLE " + tablePilotageFichier);
-		assertThrows(ArcException.class, () -> dao.hasPendingWorkForVolatileBatch(sandbox));
+
+		assertThrows(ArcException.class,
+				() -> dao.hasPendingWorkForVolatileBatch(sandbox));
 	}
 
 	private void assertPendingRow(BatchArcDao dao, String row) throws ArcException {

@@ -203,15 +203,14 @@ public class BatchArcDao {
 
 	/**
 	 * Check the pilotage before resetting the files from the previous volatile run.
-	 * SELECT 1
-	 * FROM arc_prod.pilotage_fichier
-	 * WHERE
-	 *     etape = 1
-	 *
-	 *     OR (etape = 2 AND client IS NULL AND etat_traitement = ARRAY['OK']::text[])
-	 *
-	 *     OR to_delete is not null
-	 * LIMIT 1;
+	 SELECT 1
+	 FROM arc_prod.pilotage_fichier
+	 WHERE etape = 1
+	 OR (etape = 2
+	 AND client IS NULL
+	 AND etat_traitement = ARRAY['OK']::text[])
+	 OR to_delete IS NOT NULL
+	 LIMIT 1;
 	 */
 	public boolean hasPendingWorkForVolatileBatch(String envExecution) throws ArcException {
 		ArcPreparedStatementBuilder query = new ArcPreparedStatementBuilder();

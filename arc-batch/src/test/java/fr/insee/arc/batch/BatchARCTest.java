@@ -49,7 +49,6 @@ class BatchARCTest extends InitializeQueryTest {
 					+ "; CREATE TABLE " + pilotage + " (etape int, etat_traitement text[], client text[], to_delete text)"
 					+ "; CREATE TABLE " + pilotageBatch + " (last_init text, operation text)"
 					+ "; INSERT INTO " + entrepots + " VALUES ('" + entrepot + "', 1)"
-					+ "; INSERT INTO " + pilotage + " VALUES (1, '{ENCOURS}', NULL, NULL)"
 					+ "; INSERT INTO " + pilotageBatch + " VALUES ('2099-01-01:22', 'O')");
 
 			BatchARC mockBatchArc = new BatchARC() {
@@ -63,6 +62,15 @@ class BatchARCTest extends InitializeQueryTest {
 			ReflectionTestUtils.setField(mockBatchArc, "envExecution", sandbox);
 			ReflectionTestUtils.setField(mockBatchArc, "repertoire", directory.toString());
 			ReflectionTestUtils.setField(mockBatchArc, "volatileOn", true);
+
+			// Fichier ENCOURS dans le pilotage
+			u.executeRequest(connection, "INSERT INTO " + pilotage
+					+ " VALUES (1, '{ENCOURS}', NULL, NULL)");
+
+			assertFalse(mockBatchArc.finishIfNoWorkVolatileBatch());
+			assertTrue(kubernetesMethods.isEmpty());
+
+			u.executeRequest(connection, "TRUNCATE " + pilotage);
 
 			Path input = Path.of(DirectoryPath.directoryReceptionEntrepot(directory.toString(), sandbox, entrepot));
 			//repertoire absent
@@ -112,33 +120,44 @@ class BatchARCTest extends InitializeQueryTest {
 	}
 
 	@Test
-	void waitDatabaseNodsToPopUpTestTimeOut() throws SQLException
-	{
-		// BatchArc will wait for 1 second max that all database are connectable
-		BatchARC b = new BatchARC();
-		b.setWaitExecutorTimerInMS(2000);
+	void waitDatabaseNodsToPopUpTestTimeOut() throws SQLException {
+
+		List<String> kubernetesMethods = new ArrayList<>();
+
+		//eviter d'avoir le lancement des requêtes delete ressource dans le catch de waitDatabaseNodsToPopUp
+		BatchARC mockBatchArc = new BatchARC() {
+			@Override
+			void deleteExecutorResources() {
+				kubernetesMethods.add("delete");
+			}
+		};
+
+		mockBatchArc.setWaitExecutorTimerInMS(2000);
 
 		e1 = new TestDatabase().testConnection;
 		e2 = new TestDatabase().testConnection;
 		buildProperties("tmp", new Connection[] {c, e1, e2});
 
 		// it should succeed
-		assertDoesNotThrow(b::waitDatabaseNodsToPopUp);
-		
+		assertDoesNotThrow(mockBatchArc::waitDatabaseNodsToPopUp);
+		assertTrue(kubernetesMethods.isEmpty());
 		// computing a false uri for the nod 2
 		String uri=u.getProperties().getDatabaseUrl();
 		String[] tokens = uri.split(",");
 		String falseUri =  tokens[0] +"," + tokens[1] + "," + tokens[2].replace("/postgres","/unknown");
 
-		
-		// falseuri is used as database uri of nod 2, it should timeout
-		u.getProperties().setDatabaseUrl(falseUri);
+		try {
+			// falseuri is used as database uri of nod 2, it should timeout
+			u.getProperties().setDatabaseUrl(falseUri);
 
-		
-		// database on nod 2 should not be connectable, so an exception is raised 
-		assertThrows(ArcException.class, b::waitDatabaseNodsToPopUp);
+			// A timeout must occur and executor resources must be deleted
+			assertThrows(ArcException.class, mockBatchArc::waitDatabaseNodsToPopUp);
 
-		
+			assertEquals(List.of("delete"), kubernetesMethods);
+
+		} finally {
+			u.getProperties().setDatabaseUrl(uri);
+		}
 	}
 	
 	
