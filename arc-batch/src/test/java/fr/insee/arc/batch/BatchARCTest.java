@@ -35,6 +35,7 @@ class BatchARCTest extends InitializeQueryTest {
 	void idleVolatileBatchReturnsBeforeStartingExecutors(@TempDir Path directory) throws Exception {
 		String sandbox = "arc_idle_batch";
 		String entrepot = "TEST";
+		//liste des opérations kubernetes demandées par le batch
 		List<String> kubernetesMethods = new ArrayList<>();
 		try (EmbeddedPostgres database = EmbeddedPostgres.start();
 				Connection connection = database.getPostgresDatabase().getConnection()) {
@@ -51,52 +52,60 @@ class BatchARCTest extends InitializeQueryTest {
 					+ "; INSERT INTO " + pilotage + " VALUES (1, '{ENCOURS}', NULL, NULL)"
 					+ "; INSERT INTO " + pilotageBatch + " VALUES ('2099-01-01:22', 'O')");
 
-			BatchARC batch = new BatchARC() {
+			BatchARC mockBatchArc = new BatchARC() {
 				@Override
 				void deleteExecutorResources() {
 					kubernetesMethods.add("delete");
 				}
 
 			};
-			ReflectionTestUtils.setField(batch, "dao", new BatchArcDao(connection));
-			ReflectionTestUtils.setField(batch, "envExecution", sandbox);
-			ReflectionTestUtils.setField(batch, "repertoire", directory.toString());
-			ReflectionTestUtils.setField(batch, "volatileOn", true);
+			ReflectionTestUtils.setField(mockBatchArc, "dao", new BatchArcDao(connection));
+			ReflectionTestUtils.setField(mockBatchArc, "envExecution", sandbox);
+			ReflectionTestUtils.setField(mockBatchArc, "repertoire", directory.toString());
+			ReflectionTestUtils.setField(mockBatchArc, "volatileOn", true);
 
 			Path input = Path.of(DirectoryPath.directoryReceptionEntrepot(directory.toString(), sandbox, entrepot));
+			//repertoire absent
 			assertInstanceOf(NoSuchFileException.class,
-					assertThrows(ArcException.class, batch::finishIfNoWorkVolatileBatch).getCause());
+					assertThrows(ArcException.class, mockBatchArc::finishIfNoWorkVolatileBatch).getCause());
 			assertTrue(kubernetesMethods.isEmpty());
 
+			//repertoire vide
 			Files.createDirectories(input);
-			assertTrue(batch.finishIfNoWorkVolatileBatch());
+			assertTrue(mockBatchArc.finishIfNoWorkVolatileBatch());
 
 			assertEquals(List.of("delete"), kubernetesMethods);
 			assertEquals(0, u.getInt(connection, "SELECT count(*) FROM " + pilotage));
 
-			S3Template s3WithInput = new S3Template("", "", "", "", "") {
+			S3Template mockS3WithInput = new S3Template("", "", "", "", "") {
 				@Override
 				public List<String> listObjectsInDirectory(String path) {
 					assertEquals(DirectoryPath.s3ReceptionEntrepot(sandbox, entrepot), path);
 					return List.of(path + "/source.csv");
 				}
 			};
-			assertTrue(batch.hasWorkForVolatileBatch(s3WithInput));
+			// fichier s3
+			assertTrue(mockBatchArc.hasWorkForVolatileBatch(mockS3WithInput));
 
-			S3Template unavailableS3 = new S3Template("", "", "", "", "") {
+			S3Template mockS3Unavailable = new S3Template("", "", "", "", "") {
 				@Override
 				public List<String> listObjectsInDirectory(String path) throws ArcException {
 					throw new ArcException(ArcExceptionMessage.FILE_READ_FAILED, path);
 				}
 			};
-			assertThrows(ArcException.class, () -> batch.hasWorkForVolatileBatch(unavailableS3));
+			//s3 indisponible
+			assertThrows(ArcException.class, () -> mockBatchArc.hasWorkForVolatileBatch(mockS3Unavailable));
+
 			Path localInput = Files.createFile(input.resolve("source.csv"));
-			assertFalse(batch.finishIfNoWorkVolatileBatch());
-			assertTrue(batch.hasWorkForVolatileBatch(unavailableS3));
+
+			//fichier local et s3 indisponible
+			assertFalse(mockBatchArc.finishIfNoWorkVolatileBatch());
+			assertTrue(mockBatchArc.hasWorkForVolatileBatch(mockS3Unavailable));
 			Files.delete(localInput);
 
+			//init à faire
 			u.executeRequest(connection, "UPDATE " + pilotageBatch + " SET last_init = '2000-01-01:22'");
-			assertTrue(batch.hasWorkForVolatileBatch(unavailableS3));
+			assertTrue(mockBatchArc.hasWorkForVolatileBatch(mockS3Unavailable));
 		} finally {
 			buildPropertiesWithoutScalability("tmp");
 		}

@@ -552,6 +552,7 @@ class BatchARC implements IReturnCode {
 				}
 				if (timeOutTimer>waitExecutorTimerInMS)
 				{
+					executorsDatabaseDrop();
 					throw new ArcException(ArcExceptionMessage.DATABASE_TIMEOUT, databaseIndex, waitExecutorTimerInMS);
 				}
 			}
