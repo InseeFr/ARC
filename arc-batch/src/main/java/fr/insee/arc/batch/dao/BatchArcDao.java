@@ -211,7 +211,7 @@ public class BatchArcDao {
 	 *     OR etape = 3
 	 *
 	 *     OR (etape = 2 AND client IS NULL AND etat_traitement = ARRAY['OK']::text[])
-	 *.0
+	 *
 	 *     OR to_delete IN ('1', 'R', 'RA')
 	 * LIMIT 1;
 	 */

@@ -227,12 +227,8 @@ class BatchARC implements IReturnCode {
 	private static boolean hasLocalInput(Path directory) throws ArcException {
 		try (DirectoryStream<Path> entries = Files.newDirectoryStream(directory)) {
 			for (Path entry : entries) {
-				try {
-					if (Files.readAttributes(entry, BasicFileAttributes.class).isRegularFile()) {
-						return true;
-					}
-				} catch (NoSuchFileException ignored) {
-					// On continue la boucle si un fichier disparait
+				if (Files.readAttributes(entry, BasicFileAttributes.class).isRegularFile()) {
+					return true;
 				}
 			}
 			return false;
