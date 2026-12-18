@@ -151,8 +151,9 @@ class BatchARCTest extends InitializeQueryTest {
 			u.getProperties().setDatabaseUrl(falseUri);
 
 			// A timeout must occur and executor resources must be deleted
-			assertThrows(ArcException.class, mockBatchArc::waitDatabaseNodsToPopUp);
+			ArcException timeout = assertThrows(ArcException.class, mockBatchArc::waitDatabaseNodsToPopUp);
 
+			assertEquals(ArcExceptionMessage.DATABASE_TIMEOUT, timeout.getError());
 			assertEquals(List.of("delete"), kubernetesMethods);
 
 		} finally {

@@ -122,6 +122,7 @@ public class BatchArcDaoTest extends InitializeQueryTest {
 		u.executeRequest(c, "INSERT INTO " + tablePilotageFichier
 				+ " VALUES (2, '{KO}', NULL, NULL),"
 				+ " (2, '{OK}', '{EXPORT}', NULL),"
+				+ " (2, '{OK}', '{CLIENT_A}', NULL),"
 				+ " (3, '{OK}', NULL, NULL)");
 
 		assertFalse(dao.hasPendingWorkForVolatileBatch(sandbox));
