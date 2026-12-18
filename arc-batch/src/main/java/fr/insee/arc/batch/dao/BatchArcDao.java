@@ -11,6 +11,7 @@ import fr.insee.arc.core.dataobjects.ColumnEnum;
 import fr.insee.arc.core.dataobjects.ViewEnum;
 import fr.insee.arc.core.model.BatchEtat;
 import fr.insee.arc.core.model.TraitementEtat;
+import fr.insee.arc.core.model.TraitementOperationFichier;
 import fr.insee.arc.core.model.TraitementPhase;
 import fr.insee.arc.core.model.TraitementPhase.ConditionExecution;
 import fr.insee.arc.core.service.global.bo.ArcDateFormat;
@@ -198,6 +199,30 @@ public class BatchArcDao {
 		query.build(")", ViewEnum.ALIAS_A);
 
 		return UtilitaireDao.get(ArcDatabase.COORDINATOR.getIndex()).getInt(batchConnection, query);
+	}
+
+	/**
+	 * Check the pilotage before resetting the files from the previous volatile run.
+	 SELECT 1
+	 FROM arc_prod.pilotage_fichier
+	 WHERE etape = 1
+	 OR (etape = 2
+	 AND client IS NULL
+	 AND etat_traitement = ARRAY['OK']::text[])
+	 OR to_delete IS NOT NULL
+	 LIMIT 1;
+	 */
+	public boolean hasPendingWorkForVolatileBatch(String envExecution) throws ArcException {
+		ArcPreparedStatementBuilder query = new ArcPreparedStatementBuilder();
+		query.build(SQL.SELECT, "1", SQL.FROM, ViewEnum.PILOTAGE_FICHIER.getFullName(envExecution), SQL.WHERE);
+		// Poursuite de la chaîne : les lignes à l'étape 1 restent éligibles, hors ENCOURS supprimés à la reprise.
+		query.build(ConditionExecution.PHASE_PRECEDENTE_TERMINE_PIPELINE_NON_TERMINE.getSqlFilter());
+		// Résultats terminés sans export : la reprise volatile les rejoue même si l'export est désactivé.
+		query.build(SQL.OR, "(", ConditionExecution.PIPELINE_TERMINE_DONNEES_NON_EXPORTEES.getSqlFilter(), ")");
+		// Rejeu ou suppression demandés par un utilisateur : la réception traite ces marquages.
+		query.build(SQL.OR, ColumnEnum.TO_DELETE, SQL.IS_NOT_NULL);
+		query.build(SQL.LIMIT, "1");
+		return UtilitaireDao.get(ArcDatabase.COORDINATOR.getIndex()).hasResults(batchConnection, query);
 	}
 
 	/**
