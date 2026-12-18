@@ -14,6 +14,9 @@ function alimenterPhase(t){
 
 function pilotageReady() {
 
+	$('.pilotage-search-input').off('keydown.pilotageFileSearch')
+		.on('keydown.pilotageFileSearch', searchPilotageFilesOnEnter);
+
 	$("#viewPilotageBAS").find("td").off('click').on('click',function() {
 		updateCheckBoxGrid('viewPilotageBAS;viewRapportBAS',$(this));
 	})
@@ -42,6 +45,19 @@ function preparePilotageFileSearch(button) {
 	$('#fileSearchEtat').attr('m', 'js');
 	$('#fileSearchPattern').val(input.val()).attr('m', 'js');
 	return true;
+}
+
+function searchPilotageFilesOnEnter(event) {
+	if (event.key !== 'Enter' || event.originalEvent?.isComposing) {
+		return;
+	}
+	event.preventDefault();
+	if (!this.value.trim() || event.originalEvent?.repeat || $('#hourglass').length) {
+		return;
+	}
+
+	var button = this.closest('.pilotage-file-search').querySelector('.pilotage-search-button');
+	button.click();
 }
 
 $(document).ready(pilotageReady);
